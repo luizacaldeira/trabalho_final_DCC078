@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -49,6 +50,14 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.erro").value("Transição não permitida"));
     }
 
+    @Test
+    void violacaoDeIntegridadeRetorna409() throws Exception {
+        mockMvc.perform(get("/teste/integridade"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.erro")
+                        .value("Operação viola a integridade dos dados (registro em uso ou duplicado)"));
+    }
+
     record RequestDeTeste(@NotBlank(message = "Nome é obrigatório") String nome) {}
 
     @RestController
@@ -66,6 +75,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/teste/conflito")
         void conflito() {
             throw new IllegalStateException("Transição não permitida");
+        }
+
+        @GetMapping("/teste/integridade")
+        void integridade() {
+            throw new DataIntegrityViolationException("FK violada");
         }
     }
 }
