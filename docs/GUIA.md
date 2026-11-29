@@ -127,7 +127,7 @@ Criar `RegrasVenda` e as propriedades no `application.yml` (detalhes na seção 
 
 ### 8. Status da venda (State)
 
-Criar o enum de status, as classes de estado e a ligação com a entidade `Venda`.
+Criar as classes de estado, o converter JPA e a ligação com a entidade `Venda` (sem enum de status).
 
 ### 9. Cálculo de preço (Strategy + Factory)
 
@@ -185,70 +185,102 @@ public boolean estaExpirada(Venda venda) {
 
 **Problema:** a venda passa por status com transições válidas (por exemplo, uma venda fechada não pode ser cancelada). Sem o padrão, o service acumula `if/else` sobre o status.
 
-**Solução:** cada status vira uma classe que sabe quais transições aceita. Para persistir, a entidade guarda apenas o enum, e a classe de estado é resolvida a partir dele.
-
-```java
-public enum StatusVenda { ABERTA, EM_NEGOCIACAO, FECHADA, CANCELADA }
-```
+**Solução:** cada status vira uma classe que sabe quais transições aceita e para qual estado cada uma leva. A entidade guarda o próprio `EstadoVenda`, sem enum de status. Para persistir, um `AttributeConverter` do JPA grava o código do estado (`"ABERTA"`, `"FECHADA"`...) na coluna `status` e, ao ler, devolve a instância correspondente.
 
 ```java
 public abstract class EstadoVenda {
 
-    public StatusVenda negociar() { throw naoPermitido("negociar"); }
-    public StatusVenda fechar()   { throw naoPermitido("fechar"); }
-    public StatusVenda cancelar() { throw naoPermitido("cancelar"); }
+    public EstadoVenda negociar() { throw naoPermitido("negociar"); }
+    public EstadoVenda fechar()   { throw naoPermitido("fechar"); }
+    public EstadoVenda cancelar() { throw naoPermitido("cancelar"); }
 
-    protected abstract String getNome();
+    public abstract String getCodigo();    // gravado no banco e exposto na API
+    protected abstract String getNome();   // usado nas mensagens de erro
 
     private IllegalStateException naoPermitido(String acao) {
         return new IllegalStateException("Não é possível " + acao + " uma venda " + getNome());
     }
-
-    public static EstadoVenda de(StatusVenda status) {
-        return switch (status) {
-            case ABERTA -> new EstadoAberta();
-            case EM_NEGOCIACAO -> new EstadoEmNegociacao();
-            case FECHADA -> new EstadoFechada();
-            case CANCELADA -> new EstadoCancelada();
-        };
-    }
 }
 ```
 
+Os estados não guardam dados, então basta uma instância de cada:
+
 ```java
-public class EstadoAberta extends EstadoVenda {
+public final class EstadoAberta extends EstadoVenda {
+
+    public static final EstadoAberta INSTANCIA = new EstadoAberta();
+
+    private EstadoAberta() {}
 
     @Override
-    public StatusVenda negociar() { return StatusVenda.EM_NEGOCIACAO; }
+    public EstadoVenda negociar() { return EstadoEmNegociacao.INSTANCIA; }
 
     @Override
-    public StatusVenda cancelar() { return StatusVenda.CANCELADA; }
+    public EstadoVenda cancelar() { return EstadoCancelada.INSTANCIA; }
+
+    @Override
+    public String getCodigo() { return "ABERTA"; }
 
     @Override
     protected String getNome() { return "aberta"; }
 }
 ```
 
-`EstadoEmNegociacao` aceita `fechar` e `cancelar`; `EstadoFechada` e `EstadoCancelada` não aceitam nenhuma transição (estados terminais) e só implementam `getNome()`.
+`EstadoEmNegociacao` aceita `fechar` e `cancelar`; `EstadoFechada` e `EstadoCancelada` não aceitam nenhuma transição (estados terminais) e só implementam `getCodigo()` e `getNome()`.
+
+O converter é o único lugar que liga o texto do banco às classes:
+
+```java
+@Converter
+public class EstadoVendaConverter implements AttributeConverter<EstadoVenda, String> {
+
+    private static final Map<String, EstadoVenda> ESTADOS = Stream.of(
+                    EstadoAberta.INSTANCIA, EstadoEmNegociacao.INSTANCIA,
+                    EstadoFechada.INSTANCIA, EstadoCancelada.INSTANCIA)
+            .collect(Collectors.toMap(EstadoVenda::getCodigo, Function.identity()));
+
+    @Override
+    public String convertToDatabaseColumn(EstadoVenda estado) {
+        return estado.getCodigo();
+    }
+
+    @Override
+    public EstadoVenda convertToEntityAttribute(String codigo) {
+        EstadoVenda estado = ESTADOS.get(codigo);
+        if (estado == null) {
+            throw new IllegalArgumentException("Status desconhecido: " + codigo);
+        }
+        return estado;
+    }
+}
+```
 
 Na entidade:
 
 ```java
+@Convert(converter = EstadoVendaConverter.class)
+@Column(name = "status", nullable = false)
+private EstadoVenda estado = EstadoAberta.INSTANCIA;
+
 public void fechar() {
-    this.status = EstadoVenda.de(this.status).fechar();
+    this.estado = this.estado.fechar();
 }
 ```
 
 **Tabela de transições:**
 
-| Status atual | negociar | fechar | cancelar |
+| Estado atual | negociar | fechar | cancelar |
 |---|---|---|---|
 | Aberta | → Em negociação | não | → Cancelada |
 | Em negociação | não | → Fechada | → Cancelada |
 | Fechada | não | não | não |
 | Cancelada | não | não | não |
 
-**Observação:** se as regras de cada status forem poucas e simples, um `enum` com validação de transição já resolve. O State compensa quando cada status ganha comportamento próprio.
+**Vantagens:** não há `switch` nem enum duplicando os estados; um status novo é uma classe nova mais uma linha no converter. Nenhum objeto é criado a cada transição.
+
+**Cuidados:** a API expõe o status como texto (`estado.getCodigo()` no `VendaResponse`), e consultas por status recebem a instância (`findByEstado(EstadoFechada.INSTANCIA)`).
+
+**Observação:** se as regras de cada status forem poucas e simples, um `enum` em que cada constante implementa as transições já resolve. O State com classes compensa quando cada status ganha comportamento próprio.
 
 ---
 
