@@ -175,6 +175,16 @@ public boolean estaExpirada(Venda venda) {
 }
 ```
 
+O desconto máximo limita o desconto opcional informado na criação da venda (`descontoPercentual` no `VendaRequest`). O desconto é aplicado sobre o valor já calculado pela estratégia do segmento, e o valor final ainda precisa respeitar o valor mínimo:
+
+```java
+double desconto = request.descontoPercentual() == null ? 0.0 : request.descontoPercentual();
+if (desconto > regras.descontoMaximoPercentual()) {
+    throw new IllegalStateException("Desconto acima do máximo");
+}
+double valor = calcularValor(cliente, plano) * (1 - desconto / 100);
+```
+
 **Vantagens:** por ser um `record`, é imutável (nenhum código altera a regra em execução) e fácil de testar: `new RegrasVenda(7, 15.0, 50.0)`.
 
 **Limite:** mudar um valor exige reiniciar a aplicação. Se a regra precisar mudar em tempo de execução, o caminho é guardá-la numa tabela do banco.
