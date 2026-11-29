@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: crm
+  datasource:
+    url: jdbc:h2:mem:crm
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  h2:
+    console:
+      enabled: true
+
+# Regras comerciais da venda (Singleton: RegrasVenda)
+venda:
+  prazo-expiracao-dias: 7
+  desconto-maximo-percentual: 15.0
+  valor-minimo: 50.0
