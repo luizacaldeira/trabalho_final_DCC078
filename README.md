@@ -3,7 +3,7 @@
 API básica de vendas de planos de internet em Java 17 + Spring Boot 3 (Web, Data JPA, Validation, H2).
 
 O guia completo de implementação e os padrões de projeto adotados estão em [docs/GUIA.md](docs/GUIA.md).
-O diagrama de classes com a visão geral e os padrões de projeto está em [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md).
+O diagrama de classes com a visão geral e os padrões de projeto está em [docs/DIAGRAMA.md](docs/DIAGRAMA.md).
 As tarefas estão nas issues do repositório (labels `bloqueante` / `não bloqueante`).
 
 ## Executar
