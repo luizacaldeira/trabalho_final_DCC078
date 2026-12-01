@@ -1,18 +1,16 @@
-# Diagramas da API de Vendas
+# Diagrama da API de Vendas
 
-Diagramas da aplicação e dos padrões de projeto usados. O GitHub renderiza os diagramas direto nesta página.
+Diagrama de classes com a visão geral da aplicação e os padrões de projeto usados. O GitHub renderiza o diagrama direto nesta página.
 
-| Padrão | Onde está | Diagramas |
-|---|---|---|
-| **Singleton** | `venda.regra.RegrasVenda` (bean único do Spring) e a `INSTANCIA` de cada estado | 1, 4 e 5 |
-| **State** | `venda.status.EstadoVenda` e subclasses | 1, 2 e 3 |
-| **Strategy** | `venda.preco.CalculoPreco`, `CalculoPrecoB2B`, `CalculoPrecoB2C` | 1 e 5 |
-| **Factory** | `Map<String, CalculoPreco>` injetado no `VendaService` | 1 e 5 |
-| **Proxy** (usado, não implementado à mão) | `@Transactional` no `VendaService` | 1 e 4 |
+| Padrão | Onde está |
+|---|---|
+| **Singleton** | `venda.regra.RegrasVenda` (bean único do Spring) e a `INSTANCIA` de cada estado |
+| **State** | `venda.status.EstadoVenda` e subclasses |
+| **Strategy** | `venda.preco.CalculoPreco`, `CalculoPrecoB2B`, `CalculoPrecoB2C` |
+| **Factory** | `Map<String, CalculoPreco>` injetado no `VendaService` |
+| **Proxy** (usado, não implementado à mão) | `@Transactional` no `VendaService` |
 
----
-
-## 1. Diagrama de classes (visão geral)
+## Visão geral
 
 Toda a aplicação, organizada em camadas `controller → service → repository`, com o estereótipo de cada padrão.
 
@@ -209,149 +207,4 @@ classDiagram
     GlobalExceptionHandler ..> ClienteController : trata erros
     GlobalExceptionHandler ..> PlanoController : trata erros
     GlobalExceptionHandler ..> VendaController : trata erros
-```
-
----
-
-## 2. Diagrama de estados (State)
-
-Máquina de estados da venda. O círculo preenchido é o início e o círculo com borda é o fim; cada seta é um método de `EstadoVenda`. Qualquer transição fora desta tabela lança `IllegalStateException` (409).
-
-```mermaid
-stateDiagram-v2
-    direction LR
-
-    state "Aberta" as Aberta
-    state "Em negociação" as EmNegociacao
-    state "Fechada" as Fechada
-    state "Cancelada" as Cancelada
-
-    [*] --> Aberta : POST /vendas
-    Aberta --> EmNegociacao : negociar()
-    Aberta --> Cancelada : cancelar()
-    EmNegociacao --> Fechada : fechar()
-    EmNegociacao --> Cancelada : cancelar()
-    Fechada --> [*]
-    Cancelada --> [*]
-
-    note right of Aberta
-        Toda transição exige que a venda
-        esteja dentro do prazo de
-        RegrasVenda.prazoExpiracaoDias
-    end note
-
-    note right of Fechada
-        Estados terminais:
-        nenhuma transição aceita
-    end note
-```
-
----
-
-## 3. Diagrama de sequência: fechar uma venda (State)
-
-O ator (o boneco) é quem usa a API. Mostra a entidade `Venda` (contexto) delegando a transição para o estado atual.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Vendedor
-    participant C as VendaController
-    participant S as VendaService
-    participant R as VendaRepository
-    participant V as Venda (contexto)
-    participant E as EstadoEmNegociacao (State)
-
-    Vendedor->>C: POST /vendas/{id}/fechar
-    C->>S: fechar(id)
-    S->>R: findById(id)
-    R-->>S: venda (estado = EM_NEGOCIACAO)
-    S->>S: estaExpirada(venda)
-    S->>V: fechar()
-    V->>E: fechar()
-    E-->>V: EstadoFechada.INSTANCIA
-    V->>V: estado = EstadoFechada
-    S-->>C: VendaResponse
-    C-->>Vendedor: 200 OK { "status": "FECHADA" }
-
-    Note over V,E: Se o estado não aceitar fechar() (ex.: Aberta),<br/>EstadoVenda lança IllegalStateException → 409
-```
-
----
-
-## 4. Diagrama de sequência: transação e regras (Proxy + Singleton)
-
-O mesmo fluxo visto pela infraestrutura: o `@Transactional` é aplicado por um Proxy do Spring, e o prazo vem do `RegrasVenda`, instância única carregada do `application.yml`.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Vendedor
-    participant C as VendaController
-    participant P as Proxy do Spring (@Transactional)
-    participant S as VendaService
-    participant G as RegrasVenda (Singleton)
-    participant H as GlobalExceptionHandler
-
-    Vendedor->>C: POST /vendas/{id}/fechar
-    C->>P: fechar(id)
-    P->>P: abre transação
-    P->>S: fechar(id)
-    S->>G: prazoExpiracaoDias()
-    G-->>S: 7
-
-    alt venda expirada ou transição inválida
-        S--xP: IllegalStateException
-        P->>P: rollback
-        P--xC: IllegalStateException
-        C->>H: exceção propagada
-        H-->>Vendedor: 409 Conflict { "erro": "..." }
-    else dentro do prazo e transição válida
-        S-->>P: VendaResponse
-        P->>P: commit (converter grava "FECHADA")
-        P-->>C: VendaResponse
-        C-->>Vendedor: 200 OK
-    end
-```
-
----
-
-## 5. Diagrama de sequência: criar uma venda (Strategy + Factory + Singleton)
-
-O `VendaService` escolhe a estratégia de preço pelo segmento do cliente (Factory pelo mapa de beans) e valida o desconto e o valor mínimo com o `RegrasVenda`.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Vendedor
-    participant C as VendaController
-    participant S as VendaService
-    participant G as RegrasVenda (Singleton)
-    participant M as Mapa de beans (Factory)
-    participant B as CalculoPrecoB2B (Strategy)
-    participant R as VendaRepository
-
-    Vendedor->>C: POST /vendas { clienteId, planoId, descontoPercentual }
-    C->>S: criar(request)
-    S->>G: descontoMaximoPercentual()
-    G-->>S: 15.0
-    S->>S: busca cliente e plano (404 se não existir)
-    S->>M: get(cliente.getSegmento().name())
-    M-->>S: CalculoPrecoB2B (bean "B2B")
-    S->>B: calcular(plano.getValor())
-    B-->>S: valorBase × 0,90
-    S->>S: aplica descontoPercentual
-    S->>G: valorMinimo()
-    G-->>S: 50.0
-
-    alt desconto acima do máximo ou valor abaixo do mínimo
-        S--xC: IllegalStateException
-        C-->>Vendedor: 409 Conflict
-    else valores válidos
-        S->>R: save(new Venda(cliente, plano, valor))
-        Note right of R: a venda nasce em<br/>EstadoAberta.INSTANCIA
-        R-->>S: venda
-        S-->>C: VendaResponse
-        C-->>Vendedor: 201 Created
-    end
 ```
