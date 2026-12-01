@@ -1,6 +1,6 @@
 # Diagrama da API de Vendas
 
-Diagrama de classes com a visão geral da aplicação e os padrões de projeto usados. O GitHub renderiza o diagrama direto nesta página.
+Diagrama de classes com a visão geral da aplicação e os padrões de projeto usados.
 
 | Padrão | Onde está |
 |---|---|
